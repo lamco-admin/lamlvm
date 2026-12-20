@@ -148,7 +148,11 @@ impl<'de> de::MapAccess<'de> for MetadataElementsAccess<'_, 'de> {
         V: de::DeserializeSeed<'de>,
     {
         match self.0.next() {
-            None => panic!("deserializing value before key"),
+            // serde calls next_key before next_value, and the one caller here does
+            // too; an error is the right answer if a caller ever doesn't.
+            None => Err(<Self::Error as de::Error>::custom(
+                "deserializing value before key",
+            )),
             Some(MetadataElement::Group { contents, .. }) => seed.deserialize(contents),
             Some(MetadataElement::Value { value, .. }) => seed.deserialize(value),
         }
@@ -186,5 +190,23 @@ impl<'de> de::SeqAccess<'de> for MetadataValuesAccess<'_> {
             None => Ok(None),
             Some(x) => seed.deserialize(x).map(Some),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use core::marker::PhantomData;
+
+    use serde::de::MapAccess;
+
+    use super::*;
+
+    // serde calls next_key before next_value. A caller that doesn't used to hit a
+    // panic!, which aborts a bootloader built with panic = "abort".
+    #[test]
+    fn value_requested_before_any_key_is_an_error() {
+        let elements: Vec<MetadataElement<'_>> = Vec::new();
+        let mut access = MetadataElementsAccess(elements.iter().peekable());
+        assert!(access.next_value_seed(PhantomData::<i64>).is_err());
     }
 }
