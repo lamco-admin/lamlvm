@@ -16,6 +16,8 @@ pub struct MetadataRoot {
     pub id: String,
     pub extent_size: u64,
     pub physical_volumes: BTreeMap<String, PVDesc>,
+    /// Empty when the metadata has none, which LVM2 writes for a VG with no LVs.
+    #[serde(default)]
     pub logical_volumes: BTreeMap<String, LVDesc>,
 }
 #[derive(Deserialize, Clone, Debug)]

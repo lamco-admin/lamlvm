@@ -22,6 +22,12 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   activation, which for a root LV is after the bootloader has run. The origin
   is refused as `Refusal::MergePending`, and the store being merged is refused
   too.
+- **`OpenLV` had no end of file.** Reading to the end of an LV returned
+  `NoSegment`, and `seek(SeekFrom::End(0))` failed. It now behaves like a file
+  and like `OwnedLvReader`: A read at or past the end returns 0, and seeking
+  there is allowed.
+- **A volume group with no LVs didn't open,** because LVM2 leaves out the
+  `logical_volumes` section.
 
 ## [0.1.3] - 2026-10-15
 

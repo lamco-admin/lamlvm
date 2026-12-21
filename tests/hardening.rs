@@ -9,7 +9,7 @@
 
 use std::io::Cursor;
 
-use embedded_io::Read;
+use embedded_io::{Read, Seek, SeekFrom};
 use embedded_io_adapters::std::FromStd;
 use lamlvm::Lvm2;
 
@@ -182,8 +182,9 @@ fn snapshot_vg(store_key: &str) -> Vec<u8> {
 fn snapshot_store_is_refused_and_its_origin_read() {
     let img = snapshot_vg("cow_store");
     assert_refused(&img, "snap", "Refused(SnapshotStore)");
-    let [owned, _] = read_both(&img, "org");
-    assert_eq!(owned.unwrap(), extents(&[0, 1, 2, 3]));
+    for got in read_both(&img, "org") {
+        assert_eq!(got.unwrap(), extents(&[0, 1, 2, 3]));
+    }
 }
 
 #[test]
@@ -191,4 +192,34 @@ fn pending_merge_refuses_the_origin_and_the_store() {
     let img = snapshot_vg("merging_store");
     assert_refused(&img, "org", "Refused(MergePending)");
     assert_refused(&img, "snap", "Refused(SnapshotStore)");
+}
+
+#[test]
+fn borrowed_reader_ends_like_a_file() {
+    let text = vg(8, &lvs(&[lv("root", 1, &linear(1, 0, 4, 0))]));
+    let img = pv(&text, &Layout::default());
+    let lvm = open(&img).unwrap();
+    let mut r = lvm.open_lv_by_name("root", source(&img)).unwrap();
+    let size = 4 * EXTENT as u64;
+    let show = |r: Result<u64, _>| r.map_err(|e: lamlvm::OpenLvError<_>| format!("{e:?}"));
+    assert_eq!(show(r.seek(SeekFrom::End(0))), Ok(size));
+    let mut buf = [0u8; 16];
+    assert_eq!(r.read(&mut buf).map_err(|e| format!("{e:?}")), Ok(0));
+    assert_eq!(show(r.seek(SeekFrom::Start(size + 100))), Ok(size + 100));
+    assert_eq!(r.read(&mut buf).map_err(|e| format!("{e:?}")), Ok(0));
+    assert_eq!(show(r.seek(SeekFrom::End(-16))), Ok(size - 16));
+    assert_eq!(r.read(&mut buf).map_err(|e| format!("{e:?}")), Ok(16));
+    assert_eq!(buf, [3; 16]);
+    assert_eq!(r.read(&mut buf).map_err(|e| format!("{e:?}")), Ok(0));
+    for got in read_both(&img, "root") {
+        assert_eq!(got.unwrap(), extents(&[0, 1, 2, 3]));
+    }
+}
+
+#[test]
+fn vg_with_no_lvs_opens() {
+    let img = pv(&vg(8, ""), &Layout::default());
+    let lvm = open(&img).unwrap();
+    assert_eq!(lvm.vg_name(), "vg0");
+    assert_eq!(lvm.lvs().count(), 0);
 }

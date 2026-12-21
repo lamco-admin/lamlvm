@@ -260,7 +260,10 @@ impl<T: Read + Seek> Read for OpenLV<'_, T> {
             self.seek(SeekFrom::Current(0))?;
         }
 
-        let max_read = self.current_segment_end - self.position;
+        let max_read = self.current_segment_end.saturating_sub(self.position);
+        if max_read == 0 {
+            return Ok(0);
+        }
         if u64::try_from(buf.len()).unwrap_or(u64::MAX) > max_read {
             let len = usize::try_from(max_read).unwrap_or(buf.len());
             buf = &mut buf[..len];
@@ -297,6 +300,12 @@ impl<T: Read + Seek> Seek for OpenLV<'_, T> {
                 u64::try_from(target).map_err(|_| OpenLvError::SeekOverflow)?
             }
         };
+
+        if pos >= lv_size_bytes {
+            self.current_segment_end = pos;
+            self.position = pos;
+            return Ok(pos);
+        }
 
         let extent_size = self.lvm.extent_size();
         let target_extent = pos / extent_size;
