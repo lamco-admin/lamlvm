@@ -15,10 +15,12 @@
 //! # Coverage
 //!
 //! Linear logical volumes, and RAID1 logical volumes through a leg on the PV
-//! opened, one physical volume at a time. Striped, thin pool, snapshot, and
-//! cache LVs return [`OpenLvError::Unsupported`] or analogous errors. This
-//! covers the canonical layout used by Proxmox VE and most default
-//! single-disk LVM installs. See `PROVENANCE.md` for the full coverage matrix
+//! opened, one physical volume at a time. Striped, thin, and cache LVs return
+//! [`OpenLvError::Unsupported`]. Snapshot stores, origins with a merge pending,
+//! and LVs whose segments don't describe all of them return
+//! [`OpenLvError::Refused`]. This covers
+//! the canonical layout used by Proxmox VE and most default single-disk LVM
+//! installs. See `PROVENANCE.md` for the full coverage matrix
 //! and the rationale for the narrow scope.
 //!
 //! The PV label may sit in any of the first four sectors, and its checksum is

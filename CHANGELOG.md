@@ -40,6 +40,11 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   overflowed. Nesting is limited to 32 levels and metadata text to 8 MiB, the
   text buffer is allocated fallibly, an unusable extent size is refused, and
   arithmetic on values from disk is checked.
+- The metadata deserializer returns an error, not a panic, when a value is
+  asked for before its key. Nothing in the crate did that.
+- README and PROVENANCE said snapshot LVs were refused when they weren't, and
+  PROVENANCE said the parser was unchanged from upstream. The README now also
+  says that the tests need Rust 1.87 while the library needs 1.85.
 
 ## [0.1.3] - 2026-10-15
 

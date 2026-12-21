@@ -28,7 +28,15 @@ Existing filesystem crates (ext4 readers, btrfs readers, etc.) plug onto the `Op
 
 ## What it doesn't do
 
-Linear LVs are read, and from 0.1.3 RAID1 LVs through the leg on the PV opened (every leg holds the full data). Striped, RAID-4/5/6/10, thin pool, snapshot, and cache LVs fail to open with `OpenLvError::Unsupported`, and since 0.1.2 they fail on their own: The rest of the volume group still opens and its readable LVs still read. This covers the canonical layout used by Proxmox VE and most default single-disk LVM installs. See `PROVENANCE.md` for the full coverage matrix and the rationale for the narrow scope.
+Linear LVs are read, and from 0.1.3 RAID1 LVs through the leg on the PV opened (every leg holds the full data). Striped, RAID-4/5/6/10, thin pool, thin, and cache LVs fail to open with `OpenLvError::Unsupported`, and since 0.1.2 they fail on their own: The rest of the volume group still opens and its readable LVs still read.
+
+Some LVs could be read but would give the wrong bytes, so they fail with `OpenLvError::Refused` and a `Refusal` that says why:
+
+- A classic snapshot. Its copy-on-write store is a linear LV carrying the snapshot's name, and the store isn't the snapshot's contents. The origin of a snapshot reads normally.
+- The origin of a snapshot merge that hasn't finished (`lvconvert --merge` on an LV in use waits for the next activation), and the store being merged.
+- An LV whose segments don't match its `segment_count`, or leave a gap or overlap.
+
+This covers the canonical layout used by Proxmox VE and most default single-disk LVM installs. See `PROVENANCE.md` for the full coverage matrix and the rationale for the narrow scope.
 
 This is a **reader only.** It never writes to a PV.
 
@@ -86,9 +94,14 @@ Set `default-features = false` for full `no_std` operation. `alloc` is required 
   each PV.
   Every readable LV must match the SHA-256 device-mapper gave for it, and the
   others must fail on their own.
+- Refusals and hostile metadata (`tests/hardening.rs`), on small PV images
+  built in memory.
 - An ext4-on-LV test that runs when a locally built `image.raw` is present
   (`sudo tests/build-fixture.sh`).
 - `cargo fuzz` targets over the label, header, metadata text and whole-PV open.
+
+The library builds with Rust 1.85 (`rust-version`). The tests need Rust 1.87,
+because the `ruzstd` release they unpack the fixtures with requires it.
 
 ## Contributing
 
