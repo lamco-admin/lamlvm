@@ -204,6 +204,18 @@ pub struct OpenLV<'a, T> {
     pub(crate) current_segment_end: u64,
 }
 
+/// Why an LV that's in the metadata isn't opened.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Refusal {
+    /// The LV is a snapshot's copy-on-write store, which isn't the snapshot's
+    /// contents.
+    SnapshotStore,
+    /// The LV is the origin of a snapshot merge that hasn't finished, so its
+    /// bytes aren't the ones it'll hold after the merge.
+    MergePending,
+}
+
 /// Errors raised by `OpenLV`'s `Read + Seek` implementations.
 ///
 /// Implements `embedded_io::Error` so the LamBoot adapter can flatten
@@ -220,6 +232,9 @@ pub enum OpenLvError<E> {
     /// or data on a different PV than the one we opened).
     Unsupported(&'static str),
 
+    /// The LV's layout could be read, but the bytes wouldn't be its contents.
+    Refused(Refusal),
+
     /// Arithmetic overflow / underflow in seek offset computation.
     SeekOverflow,
 }
@@ -229,7 +244,7 @@ impl<E: embedded_io::Error> embedded_io::Error for OpenLvError<E> {
         match self {
             OpenLvError::Pv(inner) => inner.kind(),
             OpenLvError::NoSegment | OpenLvError::SeekOverflow => ErrorKind::InvalidInput,
-            OpenLvError::Unsupported(_) => ErrorKind::Unsupported,
+            OpenLvError::Unsupported(_) | OpenLvError::Refused(_) => ErrorKind::Unsupported,
         }
     }
 }
@@ -258,6 +273,9 @@ impl<T: Read + Seek> Read for OpenLV<'_, T> {
 
 impl<T: Read + Seek> Seek for OpenLV<'_, T> {
     fn seek(&mut self, pos: SeekFrom) -> Result<u64, Self::Error> {
+        if let Some(why) = self.lvm.refusal(self.lv.name) {
+            return Err(OpenLvError::Refused(why));
+        }
         // Resolve the target LV-relative byte offset, with checked arithmetic
         // to avoid the silent-wrap behavior of the upstream `as i64 / as u64`
         // casts. See PROVENANCE.md for the rationale.

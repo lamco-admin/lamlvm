@@ -224,27 +224,34 @@ fn read_metadata_area<R: Read + Seek>(
     Ok(text)
 }
 
-/// The RAID1 legs of each LV segment, read from the same metadata text as
-/// [`MetadataRoot`] but kept out of its public types.
+/// What each LV segment says about other LVs, read from the same metadata text
+/// as [`MetadataRoot`] but kept out of its public types.
 #[derive(Deserialize)]
-struct RaidVgDesc {
+struct VgLinks {
     #[serde(default)]
-    logical_volumes: BTreeMap<String, RaidLvDesc>,
+    logical_volumes: BTreeMap<String, LvLinks>,
 }
 
 #[derive(Deserialize)]
-struct RaidLvDesc {
+struct LvLinks {
     #[serde(flatten)]
-    segments: force_de_typed_map::ForceDeTypedMap<String, RaidSegDesc>,
+    segments: force_de_typed_map::ForceDeTypedMap<String, SegmentLinks>,
 }
 
 #[derive(Deserialize)]
-struct RaidSegDesc {
+struct SegmentLinks {
     r#type: String,
     #[serde(default)]
     raids: Vec<String>,
     #[serde(default)]
     data_offset: u64,
+    /// A snapshot segment's origin LV.
+    origin: Option<String>,
+    /// The LV holding a snapshot's copy-on-write store.
+    cow_store: Option<String>,
+    /// Takes the place of `cow_store` while the snapshot is being merged back
+    /// into its origin.
+    merging_store: Option<String>,
 }
 
 /// A RAID1 segment's data legs (`rimage` sub-LVs), in leg order.
@@ -319,6 +326,8 @@ pub struct Lvm2 {
     vg_config: MetadataRoot,
     /// RAID1 legs by `(LV name, segment name)`.
     raid_legs: BTreeMap<(String, String), RaidLegs>,
+    /// LVs that are listed but not opened, by name.
+    refusals: BTreeMap<String, Refusal>,
 }
 
 impl Lvm2 {
@@ -373,8 +382,8 @@ impl Lvm2 {
                 .map_err(|e| Error::Serde {
                     reason: e.to_string(),
                 })?;
-        let raid_vgs =
-            force_de_typed_map::ForceDeTypedMap::<String, RaidVgDesc>::deserialize(&metadata)
+        let links =
+            force_de_typed_map::ForceDeTypedMap::<String, VgLinks>::deserialize(&metadata)
                 .map_err(|e| Error::Serde {
                     reason: e.to_string(),
                 })?;
@@ -395,12 +404,27 @@ impl Lvm2 {
             .0
             .clone();
 
-        // rimage sub-LVs alternate with rmeta ones in `raids`.
         let mut raid_legs = BTreeMap::new();
-        if let Some(raid_vg) = raid_vgs.0.into_values().next() {
-            for (lv_name, lv) in raid_vg.logical_volumes {
+        let mut refusals = BTreeMap::new();
+        if let Some(vg) = links.0.into_values().next() {
+            for (lv_name, lv) in vg.logical_volumes {
                 for (seg_name, seg) in lv.segments.0 {
+                    // A classic snapshot's store is a linear LV carrying the
+                    // snapshot's name, so its raw bytes would pass for the
+                    // snapshot. A pending merge runs at the next activation,
+                    // so until then the origin's bytes are the ones the user
+                    // has asked to roll back.
+                    if let Some(store) = seg.merging_store {
+                        refusals.insert(store, Refusal::SnapshotStore);
+                        if let Some(origin) = seg.origin {
+                            refusals.insert(origin, Refusal::MergePending);
+                        }
+                    }
+                    if let Some(store) = seg.cow_store {
+                        refusals.insert(store, Refusal::SnapshotStore);
+                    }
                     if seg.r#type == "raid1" {
+                        // rimage sub-LVs alternate with rmeta ones in `raids`.
                         let images = seg.raids.into_iter().skip(1).step_by(2).collect();
                         raid_legs.insert(
                             (lv_name.clone(), seg_name),
@@ -420,6 +444,7 @@ impl Lvm2 {
             vg_name,
             vg_config,
             raid_legs,
+            refusals,
         })
     }
 
@@ -485,6 +510,11 @@ impl Lvm2 {
     /// resolution; exposed pub(crate) here to keep the resolver in one place).
     pub(crate) fn pv_header(&self) -> &PhysicalVolumeHeader {
         &self.pvh
+    }
+
+    /// Why the LV `name` isn't opened, if it isn't.
+    pub(crate) fn refusal(&self, name: &str) -> Option<Refusal> {
+        self.refusals.get(name).copied()
     }
 
     /// The RAID1 legs of segment `seg_name` of LV `lv_name`, if it's a RAID1

@@ -58,6 +58,9 @@ impl<T: Read + Seek> OwnedLvReader<T> {
     /// `Unsupported` if any segment is neither, references a different PV,
     /// or extends beyond the PV data area.
     pub(crate) fn build(lvm: &Lvm2, lv: LV<'_>, reader: T) -> Result<Self, OpenLvError<T::Error>> {
+        if let Some(why) = lvm.refusal(lv.name()) {
+            return Err(OpenLvError::Refused(why));
+        }
         let extent_size = lvm.extent_size();
         let mut segments = Vec::with_capacity(lv.raw_metadata().segments.0.len());
 

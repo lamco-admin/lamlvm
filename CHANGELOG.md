@@ -4,6 +4,25 @@ All notable changes to lamlvm are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **`OpenLvError` has a new variant, `Refused`,** carrying a `Refusal`. Code
+  that matches every variant needs another arm.
+
+### Fixed
+
+- **A snapshot LV read as its raw copy-on-write store.** A classic snapshot's
+  store is a linear LV carrying the snapshot's name, so it opened and returned
+  the exception table instead of the snapshot's contents. It's refused as
+  `Refusal::SnapshotStore`.
+- **The origin of a deferred snapshot merge read as it was before the
+  rollback.** `lvconvert --merge` on an LV in use waits for the next
+  activation, which for a root LV is after the bootloader has run. The origin
+  is refused as `Refusal::MergePending`, and the store being merged is refused
+  too.
+
 ## [0.1.3] - 2026-10-15
 
 ### Fixed

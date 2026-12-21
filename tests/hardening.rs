@@ -1,0 +1,194 @@
+//! Refusals and hostile metadata, on small PV images built in memory with
+//! correct label, header and text checksums.
+
+#![expect(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    reason = "an image that should parse and doesn't is a test failure"
+)]
+
+use std::io::Cursor;
+
+use embedded_io::Read;
+use embedded_io_adapters::std::FromStd;
+use lamlvm::Lvm2;
+
+const MDA_START: u64 = 4096;
+const DATA_START: u64 = 1 << 20;
+const IMAGE_SIZE: u64 = 2 << 20;
+const EXTENT: usize = 4096;
+const PV_UUID: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
+fn crc(data: &[u8]) -> u32 {
+    let mut c: u32 = 0xf597_a6cf;
+    for &b in data {
+        c ^= u32::from(b);
+        for _ in 0..8 {
+            c = (c >> 1) ^ (0xedb8_8320 * (c & 1));
+        }
+    }
+    c
+}
+
+fn put(img: &mut [u8], at: usize, bytes: &[u8]) {
+    img[at..at + bytes.len()].copy_from_slice(bytes);
+}
+
+/// On-disk values a test can set apart from the text that's really there.
+struct Layout {
+    mda_size: u64,
+    text_offset: u64,
+    text_size: Option<u64>,
+}
+
+impl Default for Layout {
+    fn default() -> Self {
+        Self {
+            mda_size: DATA_START - MDA_START,
+            text_offset: 512,
+            text_size: None,
+        }
+    }
+}
+
+/// A PV image holding `text`, with extent `n` of its data area filled with
+/// the byte `n`.
+fn pv(text: &str, layout: &Layout) -> Vec<u8> {
+    let mut img = vec![0u8; IMAGE_SIZE as usize];
+    let mut head = PV_UUID.as_bytes().to_vec();
+    head.extend(IMAGE_SIZE.to_le_bytes());
+    for (offset, size) in [(DATA_START, 0), (MDA_START, layout.mda_size)] {
+        head.extend(u64::to_le_bytes(offset));
+        head.extend(u64::to_le_bytes(size));
+        head.extend([0u8; 16]);
+    }
+    let mut sector = [0u8; 512];
+    put(&mut sector, 0, b"LABELONE");
+    put(&mut sector, 8, &1u64.to_le_bytes());
+    put(&mut sector, 20, &32u32.to_le_bytes());
+    put(&mut sector, 24, b"LVM2 001");
+    put(&mut sector, 32, &head);
+    let sum = crc(&sector[20..]);
+    put(&mut sector, 16, &sum.to_le_bytes());
+    put(&mut img, 512, &sector);
+
+    let text_size = layout.text_size.unwrap_or(text.len() as u64);
+    let mut header = [0u8; 512];
+    put(&mut header, 4, b" LVM2 x[5A%r0N*>");
+    put(&mut header, 20, &1u32.to_le_bytes());
+    put(&mut header, 24, &MDA_START.to_le_bytes());
+    put(&mut header, 32, &layout.mda_size.to_le_bytes());
+    put(&mut header, 40, &layout.text_offset.to_le_bytes());
+    put(&mut header, 48, &text_size.to_le_bytes());
+    put(&mut header, 56, &crc(text.as_bytes()).to_le_bytes());
+    let sum = crc(&header[4..]);
+    put(&mut header, 0, &sum.to_le_bytes());
+    put(&mut img, MDA_START as usize, &header);
+    put(&mut img, MDA_START as usize + 512, text.as_bytes());
+
+    for (n, extent) in img[DATA_START as usize..].chunks_mut(EXTENT).enumerate() {
+        extent.fill(n as u8);
+    }
+    img
+}
+
+fn vg(extent_size: u64, lvs: &str) -> String {
+    format!(
+        "vg0 {{\nid = \"vgid\"\nextent_size = {extent_size}\nphysical_volumes {{\npv0 {{\n\
+         id = \"{PV_UUID}\"\ndevice = \"/dev/x\"\npe_start = 2048\npe_count = 256\n}}\n}}\n{lvs}}}\n"
+    )
+}
+
+fn lv(name: &str, segment_count: usize, segments: &str) -> String {
+    format!(
+        "{name} {{\nid = \"{name}-id\"\nstatus = [\"READ\"]\nflags = []\n\
+         segment_count = {segment_count}\n{segments}}}\n"
+    )
+}
+
+fn linear(n: u32, start: i64, count: i64, pe: i64) -> String {
+    format!(
+        "segment{n} {{\nstart_extent = {start}\nextent_count = {count}\ntype = \"striped\"\n\
+         stripe_count = 1\nstripes = [\"pv0\", {pe}]\n}}\n"
+    )
+}
+
+fn lvs(list: &[String]) -> String {
+    format!("logical_volumes {{\n{}}}\n", list.concat())
+}
+
+type Source = FromStd<Cursor<Vec<u8>>>;
+
+fn source(img: &[u8]) -> Source {
+    FromStd::new(Cursor::new(img.to_vec()))
+}
+
+fn open(img: &[u8]) -> Result<Lvm2, String> {
+    Lvm2::open(source(img)).map_err(|e| format!("{e:?}"))
+}
+
+/// What both readers make of LV `name`: its bytes, or the error each gave.
+fn read_both(img: &[u8], name: &str) -> [Result<Vec<u8>, String>; 2] {
+    fn drain<R: Read>(mut r: R) -> Result<Vec<u8>, String>
+    where
+        R::Error: core::fmt::Debug,
+    {
+        let (mut out, mut buf) = (Vec::new(), [0u8; 5000]);
+        loop {
+            match r.read(&mut buf).map_err(|e| format!("{e:?}"))? {
+                0 => return Ok(out),
+                n => out.extend_from_slice(&buf[..n]),
+            }
+        }
+    }
+    let lvm = open(img).expect("the VG opens");
+    let owned = lvm
+        .open_lv_owned_by_name(name, source(img))
+        .map_err(|e| format!("{e:?}"))
+        .and_then(|r| drain(r.expect("the LV is listed")));
+    let borrowed = drain(lvm.open_lv_by_name(name, source(img)).expect("the LV is listed"));
+    [owned, borrowed]
+}
+
+/// The bytes of the extents given, in order.
+fn extents(list: &[u8]) -> Vec<u8> {
+    list.iter().flat_map(|&n| [n; EXTENT]).collect()
+}
+
+fn assert_refused(img: &[u8], name: &str, why: &str) {
+    for got in read_both(img, name) {
+        let got = got.map(|bytes| format!("{} bytes read", bytes.len()));
+        assert_eq!(got, Err(why.to_string()), "LV {name}");
+    }
+}
+
+fn snapshot_vg(store_key: &str) -> Vec<u8> {
+    let snapshot = format!(
+        "segment1 {{\nstart_extent = 0\nextent_count = 4\ntype = \"snapshot\"\nchunk_size = 8\n\
+         origin = \"org\"\n{store_key} = \"snap\"\n}}\n"
+    );
+    let text = vg(
+        8,
+        &lvs(&[
+            lv("org", 1, &linear(1, 0, 4, 0)),
+            lv("snap", 1, &linear(1, 0, 2, 4)),
+            lv("snapshot0", 1, &snapshot),
+        ]),
+    );
+    pv(&text, &Layout::default())
+}
+
+#[test]
+fn snapshot_store_is_refused_and_its_origin_read() {
+    let img = snapshot_vg("cow_store");
+    assert_refused(&img, "snap", "Refused(SnapshotStore)");
+    let [owned, _] = read_both(&img, "org");
+    assert_eq!(owned.unwrap(), extents(&[0, 1, 2, 3]));
+}
+
+#[test]
+fn pending_merge_refuses_the_origin_and_the_store() {
+    let img = snapshot_vg("merging_store");
+    assert_refused(&img, "org", "Refused(MergePending)");
+    assert_refused(&img, "snap", "Refused(SnapshotStore)");
+}
