@@ -146,7 +146,10 @@ fn read_both(img: &[u8], name: &str) -> [Result<Vec<u8>, String>; 2] {
         .open_lv_owned_by_name(name, source(img))
         .map_err(|e| format!("{e:?}"))
         .and_then(|r| drain(r.expect("the LV is listed")));
-    let borrowed = drain(lvm.open_lv_by_name(name, source(img)).expect("the LV is listed"));
+    let borrowed = drain(
+        lvm.open_lv_by_name(name, source(img))
+            .expect("the LV is listed"),
+    );
     [owned, borrowed]
 }
 
@@ -222,4 +225,52 @@ fn vg_with_no_lvs_opens() {
     let lvm = open(&img).unwrap();
     assert_eq!(lvm.vg_name(), "vg0");
     assert_eq!(lvm.lvs().count(), 0);
+}
+
+/// `root` with the segments given, next to a sound LV `other`.
+fn root_beside_other(segment_count: usize, segments: &str) -> Vec<u8> {
+    let list = [
+        lv("root", segment_count, segments),
+        lv("other", 1, &linear(1, 0, 2, 8)),
+    ];
+    pv(&vg(8, &lvs(&list)), &Layout::default())
+}
+
+fn assert_only_root_refused(img: &[u8], why: &str) {
+    assert_refused(img, "root", why);
+    for got in read_both(img, "other") {
+        assert_eq!(got.unwrap(), extents(&[8, 9]));
+    }
+}
+
+#[test]
+fn lv_with_an_unparsable_segment_is_refused() {
+    let broken = "segment2 {\nstart_extent = 2\nextent_count = -1\ntype = \"striped\"\n}\n";
+    let segments = linear(1, 0, 2, 0) + broken + &linear(3, 4, 2, 4);
+    let img = root_beside_other(3, &segments);
+    assert_only_root_refused(&img, "Refused(SegmentCountMismatch)");
+}
+
+#[test]
+fn lv_with_no_parsable_segment_leaves_the_vg_open() {
+    let broken = "segment1 {\nstart_extent = 0\nextent_count = -1\ntype = \"striped\"\n}\n";
+    let img = root_beside_other(1, broken);
+    assert_only_root_refused(&img, "Refused(SegmentCountMismatch)");
+}
+
+#[test]
+fn lv_with_a_segment_missing_is_refused() {
+    let img = root_beside_other(2, &linear(1, 0, 2, 0));
+    assert_only_root_refused(&img, "Refused(SegmentCountMismatch)");
+}
+
+#[test]
+fn lv_with_a_gap_or_an_overlap_is_refused() {
+    for second_start in [3, 1] {
+        let segments = linear(1, 0, 2, 0) + &linear(2, second_start, 2, 4);
+        let img = root_beside_other(2, &segments);
+        assert_only_root_refused(&img, "Refused(SegmentsNotContiguous)");
+    }
+    let img = root_beside_other(1, &linear(1, 1, 2, 0));
+    assert_only_root_refused(&img, "Refused(SegmentsNotContiguous)");
 }

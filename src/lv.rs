@@ -214,6 +214,33 @@ pub enum Refusal {
     /// The LV is the origin of a snapshot merge that hasn't finished, so its
     /// bytes aren't the ones it'll hold after the merge.
     MergePending,
+    /// Fewer or more segments parsed than the LV's `segment_count`.
+    SegmentCountMismatch,
+    /// The segments leave a gap or overlap.
+    SegmentsNotContiguous,
+}
+
+/// Why `desc`'s segments don't describe the whole LV, if they don't. Reading
+/// what did parse would give a shorter LV, or one with a hole in it.
+pub(crate) fn incomplete(desc: &LVDesc) -> Option<Refusal> {
+    if desc.segments.0.len() != desc.segment_count {
+        return Some(Refusal::SegmentCountMismatch);
+    }
+    let mut spans: Vec<(u64, u64)> = desc
+        .segments
+        .0
+        .values()
+        .map(|s| (s.start_extent, s.extent_count))
+        .collect();
+    spans.sort_unstable();
+    let mut end = 0u64;
+    for (start, count) in spans {
+        match end.checked_add(count) {
+            Some(next) if start == end => end = next,
+            _ => return Some(Refusal::SegmentsNotContiguous),
+        }
+    }
+    None
 }
 
 /// Errors raised by `OpenLV`'s `Read + Seek` implementations.

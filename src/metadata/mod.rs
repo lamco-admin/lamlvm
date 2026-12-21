@@ -7,7 +7,7 @@ use core::fmt;
 use serde::de::{self, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 
-use crate::force_de_typed_map::ForceDeTypedMap;
+use crate::force_de_typed_map::{ForceDeTypedMap, kept_entries};
 
 pub mod deserialize;
 
@@ -42,7 +42,9 @@ pub struct LVDesc {
     #[serde(default)]
     pub creation_host: String,
     pub segment_count: usize,
-    #[serde(flatten)]
+    /// The segments that parsed. An LV is opened only when there are
+    /// `segment_count` of them.
+    #[serde(flatten, deserialize_with = "kept_entries")]
     pub segments: ForceDeTypedMap<String, LVSegmentDesc>,
 }
 #[derive(Deserialize, Clone, Debug)]

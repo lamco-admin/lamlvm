@@ -234,7 +234,7 @@ struct VgLinks {
 
 #[derive(Deserialize)]
 struct LvLinks {
-    #[serde(flatten)]
+    #[serde(flatten, deserialize_with = "force_de_typed_map::kept_entries")]
     segments: force_de_typed_map::ForceDeTypedMap<String, SegmentLinks>,
 }
 
@@ -382,11 +382,10 @@ impl Lvm2 {
                 .map_err(|e| Error::Serde {
                     reason: e.to_string(),
                 })?;
-        let links =
-            force_de_typed_map::ForceDeTypedMap::<String, VgLinks>::deserialize(&metadata)
-                .map_err(|e| Error::Serde {
-                    reason: e.to_string(),
-                })?;
+        let links = force_de_typed_map::ForceDeTypedMap::<String, VgLinks>::deserialize(&metadata)
+            .map_err(|e| Error::Serde {
+                reason: e.to_string(),
+            })?;
         tracing::debug!(?meta_root);
 
         ensure!(meta_root.0.len() == 1, MultipleVGsSnafu);
@@ -435,6 +434,12 @@ impl Lvm2 {
                         );
                     }
                 }
+            }
+        }
+
+        for (name, lv) in &vg_config.logical_volumes {
+            if let Some(why) = lv::incomplete(lv) {
+                refusals.entry(name.clone()).or_insert(why);
             }
         }
 

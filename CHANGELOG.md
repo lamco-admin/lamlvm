@@ -28,6 +28,11 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   there is allowed.
 - **A volume group with no LVs didn't open,** because LVM2 leaves out the
   `logical_volumes` section.
+- **A segment that didn't parse was dropped,** and the LV read short while
+  reporting its full size. An LV is refused when the segments parsed don't
+  match its `segment_count` (`Refusal::SegmentCountMismatch`) or leave a gap or
+  overlap (`Refusal::SegmentsNotContiguous`). An LV with no parsable segment no
+  longer stops the whole volume group from opening.
 
 ## [0.1.3] - 2026-10-15
 
