@@ -29,7 +29,7 @@ impl<'a> LV<'a> {
             .segments
             .0
             .values()
-            .map(|x| x.start_extent + x.extent_count)
+            .map(|x| x.start_extent.saturating_add(x.extent_count))
             .max()
             // A segmentless LV (only reachable from malformed metadata) is zero extents.
             .unwrap_or(0)
@@ -98,8 +98,11 @@ fn linear_run(lvm: &Lvm2, seg: &LVSegmentDesc) -> Result<PvRun, &'static str> {
             {
                 return Err("segment runs past the end of its data area");
             }
+            // The whole run has to be addressable, so a reader can add any
+            // offset within it to `pv_base`.
             let pv_base = in_area
                 .checked_add(dd.offset)
+                .filter(|base| base.checked_add(run_bytes).is_some())
                 .ok_or("segment extents overflow")?;
             return Ok(PvRun {
                 lv_start: seg.start_extent,
@@ -351,14 +354,22 @@ impl<T: Read + Seek> Seek for OpenLV<'_, T> {
             .iter()
             .find(|r| (r.lv_start..r.lv_end).contains(&target_extent))
             .ok_or(OpenLvError::NoSegment)?;
-        let seek_target = run.lv_start * extent_size;
-        let seek_target = run.pv_base + (pos - seek_target);
+        let seek_target = run
+            .lv_start
+            .checked_mul(extent_size)
+            .and_then(|start| pos.checked_sub(start))
+            .and_then(|into| run.pv_base.checked_add(into))
+            .ok_or(OpenLvError::SeekOverflow)?;
+        let run_end = run
+            .lv_end
+            .checked_mul(extent_size)
+            .ok_or(OpenLvError::SeekOverflow)?;
 
         self.reader
             .seek(SeekFrom::Start(seek_target))
             .map_err(OpenLvError::Pv)?;
 
-        self.current_segment_end = run.lv_end * extent_size;
+        self.current_segment_end = run_end;
         self.position = pos;
         Ok(pos)
     }

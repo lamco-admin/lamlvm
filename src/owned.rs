@@ -148,7 +148,11 @@ impl<T: Read + Seek> Read for OwnedLvReader<T> {
             buf = &mut buf[..len];
         }
 
-        let pv_offset = seg.pv_base + (self.position - seg.lv_start);
+        let pv_offset = self
+            .position
+            .checked_sub(seg.lv_start)
+            .and_then(|into| seg.pv_base.checked_add(into))
+            .ok_or(OpenLvError::SeekOverflow)?;
         self.reader
             .seek(SeekFrom::Start(pv_offset))
             .map_err(OpenLvError::Pv)?;

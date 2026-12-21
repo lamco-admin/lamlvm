@@ -39,6 +39,7 @@ struct Layout {
     mda_size: u64,
     text_offset: u64,
     text_size: Option<u64>,
+    data_offset: u64,
 }
 
 impl Default for Layout {
@@ -47,6 +48,7 @@ impl Default for Layout {
             mda_size: DATA_START - MDA_START,
             text_offset: 512,
             text_size: None,
+            data_offset: DATA_START,
         }
     }
 }
@@ -57,7 +59,7 @@ fn pv(text: &str, layout: &Layout) -> Vec<u8> {
     let mut img = vec![0u8; IMAGE_SIZE as usize];
     let mut head = PV_UUID.as_bytes().to_vec();
     head.extend(IMAGE_SIZE.to_le_bytes());
-    for (offset, size) in [(DATA_START, 0), (MDA_START, layout.mda_size)] {
+    for (offset, size) in [(layout.data_offset, 0), (MDA_START, layout.mda_size)] {
         head.extend(u64::to_le_bytes(offset));
         head.extend(u64::to_le_bytes(size));
         head.extend([0u8; 16]);
@@ -273,4 +275,121 @@ fn lv_with_a_gap_or_an_overlap_is_refused() {
     }
     let img = root_beside_other(1, &linear(1, 1, 2, 0));
     assert_only_root_refused(&img, "Refused(SegmentsNotContiguous)");
+}
+
+fn assert_parse_error(img: &[u8], reason: &str) {
+    let got = open(img).map(|_| "opened");
+    assert_eq!(got, Err(format!("Parse {{ reason: {reason:?} }}")));
+}
+
+#[test]
+fn deeply_nested_arrays_are_refused() {
+    let text = format!("x = {}{}\n", "[".repeat(200_000), "]".repeat(200_000));
+    let img = pv(&text, &Layout::default());
+    assert_parse_error(&img, "metadata text nests groups and arrays too deeply");
+}
+
+#[test]
+fn deeply_nested_groups_are_refused() {
+    let text = format!("{}{}", "a {\n".repeat(100_000), "}\n".repeat(100_000));
+    let img = pv(&text, &Layout::default());
+    assert_parse_error(&img, "metadata text nests groups and arrays too deeply");
+}
+
+#[test]
+fn nesting_bound_is_32_and_fits_a_small_stack() {
+    let nested = |groups: usize, arrays: usize| {
+        let extra = format!(
+            "{}x = {}{}\n{}",
+            "a {\n".repeat(groups),
+            "[".repeat(arrays),
+            "]".repeat(arrays),
+            "}\n".repeat(groups)
+        );
+        pv(&(vg(8, "") + &extra), &Layout::default())
+    };
+    let deepest = nested(16, 16);
+    let too_deep = [nested(16, 17), nested(33, 0), nested(0, 33)];
+    std::thread::Builder::new()
+        .stack_size(256 * 1024)
+        .spawn(move || {
+            open(&deepest).map(|_| ()).unwrap();
+            for img in &too_deep {
+                assert_parse_error(img, "metadata text nests groups and arrays too deeply");
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn unusable_extent_size_is_refused() {
+    for extent_size in [0, i64::MAX as u64] {
+        let text = vg(extent_size, &lvs(&[lv("root", 1, &linear(1, 0, 4, 0))]));
+        let img = pv(&text, &Layout::default());
+        assert_parse_error(&img, "extent size is zero or too large");
+    }
+}
+
+#[test]
+fn oversized_metadata_text_is_refused_before_allocating() {
+    let layout = Layout {
+        mda_size: 1 << 60,
+        text_size: Some((1 << 60) - 512),
+        ..Layout::default()
+    };
+    let img = pv(&vg(8, ""), &layout);
+    assert_parse_error(&img, "metadata text is larger than 8 MiB");
+}
+
+#[test]
+fn metadata_offsets_that_overflow_are_refused() {
+    let layout = Layout {
+        mda_size: u64::MAX,
+        text_offset: u64::MAX - 1,
+        text_size: Some(100),
+        ..Layout::default()
+    };
+    let img = pv(&vg(8, ""), &layout);
+    assert_parse_error(&img, "metadata text offset overflows");
+}
+
+#[test]
+fn huge_extent_numbers_are_errors() {
+    let huge = i64::MAX;
+    let cases = [
+        linear(1, 0, huge, 0),
+        linear(1, 0, 4, huge),
+        linear(1, huge, huge, 0) + &linear(2, huge, huge, 0) + &linear(3, huge, huge, 0),
+    ];
+    for segments in cases {
+        let count = segments.matches("start_extent").count();
+        let text = vg(8, &lvs(&[lv("root", count, &segments)]));
+        let img = pv(&text, &Layout::default());
+        for got in read_both(&img, "root") {
+            got.unwrap_err();
+        }
+        for listed in open(&img).unwrap().lvs() {
+            listed.size_in_extents();
+            listed.raw_metadata().segments.0.values().for_each(|s| {
+                s.extents();
+            });
+        }
+    }
+}
+
+#[test]
+fn data_area_offset_that_overflows_is_an_error() {
+    let layout = Layout {
+        data_offset: u64::MAX - 100,
+        ..Layout::default()
+    };
+    let text = vg(8, &lvs(&[lv("root", 1, &linear(1, 0, 4, 0))]));
+    for got in read_both(&pv(&text, &layout), "root") {
+        assert_eq!(
+            got.unwrap_err(),
+            "Unsupported(\"segment extents overflow\")"
+        );
+    }
 }

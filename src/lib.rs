@@ -35,7 +35,6 @@ extern crate alloc;
 
 use alloc::collections::BTreeMap;
 use alloc::string::{String, ToString};
-use alloc::vec;
 use alloc::vec::Vec;
 
 use embedded_io::{ErrorKind, Read, Seek, SeekFrom};
@@ -122,6 +121,10 @@ pub enum Error {
 /// The metadata area header's own size; the ring buffer follows it.
 const MDA_HEADER_SIZE: u64 = 512;
 
+/// The largest metadata text read. Its size comes from disk and sets how much
+/// is allocated, both for the text and for the tree parsed from it. LVM2's
+/// default metadata area is 1 MiB.
+const MAX_METADATA_TEXT: u64 = 8 << 20;
 /// A PV label sits in one of the first four 512-byte sectors.
 const LABEL_SCAN_SECTORS: usize = 4;
 /// The label checksum covers the label sector from this byte on (after the
@@ -279,19 +282,28 @@ fn read_metadata_ring<R: Read + Seek>(
     if offset < MDA_HEADER_SIZE || offset >= area || size > area - MDA_HEADER_SIZE {
         return Err(bad("metadata text lies outside its metadata area"));
     }
+    if size > MAX_METADATA_TEXT {
+        return Err(bad("metadata text is larger than 8 MiB"));
+    }
     let len = usize::try_from(size).map_err(|_| bad("metadata area size overflows usize"))?;
     let first = usize::try_from(size.min(area - offset))
         .map_err(|_| bad("metadata area size overflows usize"))?;
-    let mut text = vec![0u8; len];
-    reader
-        .seek(SeekFrom::Start(mda_start + offset))
-        .map_err(io_err)?;
+    let at = |from: u64| {
+        mda_start
+            .checked_add(from)
+            .ok_or_else(|| bad("metadata text offset overflows"))
+    };
+    let mut text = Vec::new();
+    text.try_reserve_exact(len)
+        .map_err(|_| bad("no memory for the metadata text"))?;
+    text.resize(len, 0);
+    reader.seek(SeekFrom::Start(at(offset)?)).map_err(io_err)?;
     reader
         .read_exact(&mut text[..first])
         .map_err(read_exact_err)?;
     if first < len {
         reader
-            .seek(SeekFrom::Start(mda_start + MDA_HEADER_SIZE))
+            .seek(SeekFrom::Start(at(MDA_HEADER_SIZE)?))
             .map_err(io_err)?;
         reader
             .read_exact(&mut text[first..])
@@ -315,6 +327,45 @@ fn read_exact_err<E: embedded_io::Error>(e: embedded_io::ReadExactError<E>) -> E
         embedded_io::ReadExactError::UnexpectedEof => Error::UnexpectedEof,
         embedded_io::ReadExactError::Other(inner) => Error::Io { kind: inner.kind() },
     }
+}
+
+/// RAID1 legs by `(LV name, segment name)`.
+type RaidLegsMap = BTreeMap<(String, String), RaidLegs>;
+
+/// The RAID1 legs, and the LVs that other LVs' segments say not to open.
+fn follow_links(vg: VgLinks) -> (RaidLegsMap, BTreeMap<String, Refusal>) {
+    let mut raid_legs = BTreeMap::new();
+    let mut refusals = BTreeMap::new();
+    for (lv_name, lv) in vg.logical_volumes {
+        for (seg_name, seg) in lv.segments.0 {
+            // A classic snapshot's store is a linear LV carrying the
+            // snapshot's name, so its raw bytes would pass for the
+            // snapshot. A pending merge runs at the next activation,
+            // so until then the origin's bytes are the ones the user
+            // has asked to roll back.
+            if let Some(store) = seg.merging_store {
+                refusals.insert(store, Refusal::SnapshotStore);
+                if let Some(origin) = seg.origin {
+                    refusals.insert(origin, Refusal::MergePending);
+                }
+            }
+            if let Some(store) = seg.cow_store {
+                refusals.insert(store, Refusal::SnapshotStore);
+            }
+            if seg.r#type == "raid1" {
+                // rimage sub-LVs alternate with rmeta ones in `raids`.
+                let images = seg.raids.into_iter().skip(1).step_by(2).collect();
+                raid_legs.insert(
+                    (lv_name.clone(), seg_name),
+                    RaidLegs {
+                        images,
+                        data_offset: seg.data_offset,
+                    },
+                );
+            }
+        }
+    }
+    (raid_legs, refusals)
 }
 
 /// A parsed LVM2 Physical Volume — Volume Group metadata loaded, ready to
@@ -371,9 +422,11 @@ impl Lvm2 {
         let metadata = core::str::from_utf8(&metadata_bytes).map_err(|_| Error::MetadataNotUtf8)?;
         tracing::debug!(%metadata);
 
+        // Nesting past the bound is the only way this fails. The nom error would
+        // carry the rest of the text, so it isn't repeated.
         let (trailing_garbage, metadata) =
-            MetadataElements::parse(metadata).map_err(|e| Error::Parse {
-                reason: e.to_string(),
+            MetadataElements::parse(metadata).map_err(|_| Error::Parse {
+                reason: "metadata text nests groups and arrays too deeply".to_string(),
             })?;
         tracing::debug!(?trailing_garbage, ?metadata);
 
@@ -395,6 +448,18 @@ impl Lvm2 {
         )]
         let (vg_name, vg_config) = meta_root.0.into_iter().next().unwrap();
 
+        // Every offset is a multiple of the extent size in bytes, so it has to
+        // be usable as a divisor and fit in a u64.
+        ensure!(
+            vg_config
+                .extent_size
+                .checked_mul(512)
+                .is_some_and(|bytes| bytes > 0),
+            ParseSnafu {
+                reason: "extent size is zero or too large"
+            }
+        );
+
         let pv_name = vg_config
             .physical_volumes
             .iter()
@@ -403,39 +468,12 @@ impl Lvm2 {
             .0
             .clone();
 
-        let mut raid_legs = BTreeMap::new();
-        let mut refusals = BTreeMap::new();
-        if let Some(vg) = links.0.into_values().next() {
-            for (lv_name, lv) in vg.logical_volumes {
-                for (seg_name, seg) in lv.segments.0 {
-                    // A classic snapshot's store is a linear LV carrying the
-                    // snapshot's name, so its raw bytes would pass for the
-                    // snapshot. A pending merge runs at the next activation,
-                    // so until then the origin's bytes are the ones the user
-                    // has asked to roll back.
-                    if let Some(store) = seg.merging_store {
-                        refusals.insert(store, Refusal::SnapshotStore);
-                        if let Some(origin) = seg.origin {
-                            refusals.insert(origin, Refusal::MergePending);
-                        }
-                    }
-                    if let Some(store) = seg.cow_store {
-                        refusals.insert(store, Refusal::SnapshotStore);
-                    }
-                    if seg.r#type == "raid1" {
-                        // rimage sub-LVs alternate with rmeta ones in `raids`.
-                        let images = seg.raids.into_iter().skip(1).step_by(2).collect();
-                        raid_legs.insert(
-                            (lv_name.clone(), seg_name),
-                            RaidLegs {
-                                images,
-                                data_offset: seg.data_offset,
-                            },
-                        );
-                    }
-                }
-            }
-        }
+        let (raid_legs, mut refusals) = links
+            .0
+            .into_values()
+            .next()
+            .map(follow_links)
+            .unwrap_or_default();
 
         for (name, lv) in &vg_config.logical_volumes {
             if let Some(why) = lv::incomplete(lv) {

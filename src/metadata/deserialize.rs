@@ -11,6 +11,23 @@ use nom::sequence::{delimited, preceded, tuple};
 use serde::de::value::StrDeserializer;
 use serde::{de, forward_to_deserialize_any};
 
+/// The deepest nesting of groups and arrays parsed. LVM2's own text needs five.
+/// The parser recurses once per level and a UEFI stack is small.
+const MAX_DEPTH: usize = 32;
+
+/// Match the bracket that opens a level, failing outright (no backtracking) if
+/// `depth` levels already enclose it.
+fn open_level(input: &str, bracket: char, depth: usize) -> IResult<&str, char> {
+    let (rest, found) = char(bracket)(input)?;
+    if depth >= MAX_DEPTH {
+        return Err(nom::Err::Failure(nom::error::Error::new(
+            input,
+            nom::error::ErrorKind::TooLarge,
+        )));
+    }
+    Ok((rest, found))
+}
+
 // a little metadata parser
 #[derive(Debug)]
 pub enum MetadataValue {
@@ -20,14 +37,18 @@ pub enum MetadataValue {
 }
 impl MetadataValue {
     pub fn parse(input: &str) -> IResult<&str, Self> {
+        Self::parse_at(input, 0)
+    }
+
+    fn parse_at(input: &str, depth: usize) -> IResult<&str, Self> {
         delimited(
             whitespace,
             alt((
                 map(i64, MetadataValue::Number),
                 map(
                     delimited(
-                        char('['),
-                        separated_list0(char(','), MetadataValue::parse),
+                        |i| open_level(i, '[', depth),
+                        separated_list0(char(','), |i| Self::parse_at(i, depth + 1)),
                         char(']'),
                     ),
                     MetadataValue::Array,
@@ -45,7 +66,14 @@ impl MetadataValue {
 pub struct MetadataElements<'a>(Vec<MetadataElement<'a>>);
 impl<'a> MetadataElements<'a> {
     pub fn parse(input: &'a str) -> IResult<&'a str, Self> {
-        map(many0(MetadataElement::parse), MetadataElements)(input)
+        Self::parse_at(input, 0)
+    }
+
+    fn parse_at(input: &'a str, depth: usize) -> IResult<&'a str, Self> {
+        map(
+            many0(|i| MetadataElement::parse_at(i, depth)),
+            MetadataElements,
+        )(input)
     }
 }
 
@@ -81,25 +109,25 @@ impl<'a> MetadataElement<'a> {
         }
     }
     pub fn parse(input: &'a str) -> IResult<&'a str, Self> {
+        Self::parse_at(input, 0)
+    }
+
+    fn parse_at(input: &'a str, depth: usize) -> IResult<&'a str, Self> {
         delimited(
             whitespace,
             alt((
                 map(
-                    tuple((
-                        parse_ident,
-                        whitespace,
-                        char('='),
-                        whitespace,
-                        MetadataValue::parse,
-                    )),
+                    tuple((parse_ident, whitespace, char('='), whitespace, |i| {
+                        MetadataValue::parse_at(i, depth)
+                    })),
                     |(name, (), _, (), v)| MetadataElement::Value { name, value: v },
                 ),
                 map(
                     tuple((
                         parse_ident,
                         whitespace,
-                        char('{'),
-                        MetadataElements::parse,
+                        |i| open_level(i, '{', depth),
+                        |i| MetadataElements::parse_at(i, depth + 1),
                         char('}'),
                     )),
                     |(name, (), _, contents, _)| MetadataElement::Group { name, contents },

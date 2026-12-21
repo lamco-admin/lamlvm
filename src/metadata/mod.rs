@@ -96,6 +96,6 @@ fn one_stripe<'de, D: Deserializer<'de>>(
 
 impl LVSegmentDesc {
     pub fn extents(&self) -> Range<u64> {
-        self.start_extent..(self.start_extent + self.extent_count)
+        self.start_extent..self.start_extent.saturating_add(self.extent_count)
     }
 }

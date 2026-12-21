@@ -33,6 +33,13 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   match its `segment_count` (`Refusal::SegmentCountMismatch`) or leave a gap or
   overlap (`Refusal::SegmentsNotContiguous`). An LV with no parsable segment no
   longer stops the whole volume group from opening.
+- **Hostile or damaged metadata aborted the reader,** with correct checksums,
+  which anyone able to write the disk can compute. Deeply nested groups or
+  arrays overflowed the stack; an extent size of zero divided by zero; a huge
+  text size aborted on allocation; and offsets near the end of `u64`
+  overflowed. Nesting is limited to 32 levels and metadata text to 8 MiB, the
+  text buffer is allocated fallibly, an unusable extent size is refused, and
+  arithmetic on values from disk is checked.
 
 ## [0.1.3] - 2026-10-15
 
