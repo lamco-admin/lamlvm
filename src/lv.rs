@@ -217,6 +217,9 @@ pub enum Refusal {
     /// The LV is the origin of a snapshot merge that hasn't finished, so its
     /// bytes aren't the ones it'll hold after the merge.
     MergePending,
+    /// The LV is the hidden origin of a `cache` or `writecache` volume. Dirty
+    /// blocks can sit in the cache device, so its bytes aren't the volume's.
+    CachedOrigin,
     /// Fewer or more segments parsed than the LV's `segment_count`.
     SegmentCountMismatch,
     /// The segments leave a gap or overlap.

@@ -381,12 +381,19 @@ fn follow_links(vg: VgLinks) -> (RaidLegsMap, BTreeMap<String, Refusal>) {
             // has asked to roll back.
             if let Some(store) = seg.merging_store {
                 refusals.insert(store, Refusal::SnapshotStore);
-                if let Some(origin) = seg.origin {
+                if let Some(origin) = seg.origin.clone() {
                     refusals.insert(origin, Refusal::MergePending);
                 }
             }
             if let Some(store) = seg.cow_store {
                 refusals.insert(store, Refusal::SnapshotStore);
+            }
+            // Writes land in the cache device first, so until it's flushed
+            // the hidden origin holds bytes the volume has already replaced.
+            if matches!(seg.r#type.as_str(), "cache" | "writecache") {
+                if let Some(origin) = seg.origin {
+                    refusals.insert(origin, Refusal::CachedOrigin);
+                }
             }
             if seg.r#type == "raid1" {
                 // rimage sub-LVs alternate with rmeta ones in `raids`.
