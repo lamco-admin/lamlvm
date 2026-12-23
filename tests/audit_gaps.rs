@@ -88,6 +88,10 @@ fn text_with_no_parsable_vg_isnt_called_multiple_vgs() {
         !err.contains("MultipleVGs"),
         "zero VGs parsed and the error says {err}"
     );
+    assert!(
+        err.contains("no volume group parsed"),
+        "the error should say why: {err}"
+    );
 }
 
 #[test]

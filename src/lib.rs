@@ -482,10 +482,19 @@ impl Lvm2 {
             })?;
         tracing::debug!(?meta_root);
 
+        // The text parser stops at a value it can't read (a number past
+        // `i64::MAX`, say) and drops everything after it, which can leave no VG
+        // at all. That's damaged metadata, not a second VG.
+        ensure!(
+            !meta_root.0.is_empty(),
+            ParseSnafu {
+                reason: "no volume group parsed"
+            }
+        );
         ensure!(meta_root.0.len() == 1, MultipleVGsSnafu);
         #[expect(
             clippy::unwrap_used,
-            reason = "the ensure! above guarantees exactly one entry"
+            reason = "the ensure!s above guarantee exactly one entry"
         )]
         let (vg_name, vg_config) = meta_root.0.into_iter().next().unwrap();
 
