@@ -229,6 +229,40 @@ fn read_metadata_area<R: Read + Seek>(
     Ok(text)
 }
 
+/// What the highest `seqno` selects between metadata texts.
+#[derive(Deserialize)]
+struct VgRevision {
+    #[serde(default)]
+    seqno: u64,
+}
+
+/// The revision a metadata text records, the highest across its VGs. `None`
+/// when the text doesn't parse far enough to say.
+fn revision_of(text: &[u8]) -> Option<u64> {
+    let text = core::str::from_utf8(text).ok()?;
+    let (_, elements) = MetadataElements::parse(text).ok()?;
+    let vgs =
+        force_de_typed_map::ForceDeTypedMap::<String, VgRevision>::deserialize(&elements).ok()?;
+    vgs.0.into_values().map(|vg| vg.seqno).max()
+}
+
+/// The text with the highest revision, the earliest of equals. A text whose
+/// revision can't be read ranks below every text that has one, so a lone area
+/// still reaches the parser that names what's wrong with it.
+fn newest_revision(texts: Vec<Vec<u8>>) -> Option<Vec<u8>> {
+    if texts.len() < 2 {
+        return texts.into_iter().next();
+    }
+    let mut best: Option<(Option<u64>, Vec<u8>)> = None;
+    for text in texts {
+        let revision = revision_of(&text);
+        if best.as_ref().is_none_or(|(held, _)| revision > *held) {
+            best = Some((revision, text));
+        }
+    }
+    best.map(|(_, text)| text)
+}
+
 /// What each LV segment says about other LVs, read from the same metadata text
 /// as [`MetadataRoot`] but kept out of its public types.
 #[derive(Deserialize)]
@@ -402,21 +436,19 @@ impl Lvm2 {
         })?;
         tracing::trace!(?pvh);
 
-        // A PV carries one or two metadata areas. Use the first whose header
-        // and committed text check out, so an ignored or damaged area falls
-        // back to the other copy.
+        // A PV carries one or two metadata areas, and one can lag the other
+        // when an update missed it. Of the areas whose header and committed
+        // text check out, the one with the highest `seqno` is the newest, and
+        // the first of equals wins. An ignored or damaged area is skipped.
         let mut last_error = None;
-        let mut metadata_bytes = None;
+        let mut readable = Vec::new();
         for area in &pvh.metadata_descriptors {
             match read_metadata_area(&mut reader, area.offset, area.size) {
-                Ok(text) => {
-                    metadata_bytes = Some(text);
-                    break;
-                }
+                Ok(text) => readable.push(text),
                 Err(e) => last_error = Some(e),
             }
         }
-        let metadata_bytes = match (metadata_bytes, last_error) {
+        let metadata_bytes = match (newest_revision(readable), last_error) {
             (Some(text), _) => text,
             (None, Some(e)) => return Err(e),
             (None, None) => return MissingMetadataSnafu.fail(),
