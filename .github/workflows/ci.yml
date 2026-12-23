@@ -1,6 +1,5 @@
-# lamlvm CI — Tier 1 (baseline gate) + Tier 2 (no_std / fuzz / supply-chain).
-# Derived from shared/integrated-development/templates/rust/github-ci.yml.
-# Per Lamco Crate Standards (STANDARDS.md §3.4, §14).
+# lamlvm CI: the baseline gate (fmt, clippy, tests, docs, MSRV) plus no_std,
+# fuzz-smoke and supply-chain jobs.
 
 name: CI
 
