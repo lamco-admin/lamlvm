@@ -9,3 +9,6 @@ fuzz/target
 fuzz/corpus
 fuzz/artifacts
 fuzz/logs
+
+# Python bytecode from scripts/real-images
+__pycache__/
