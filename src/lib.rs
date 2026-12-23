@@ -15,18 +15,24 @@
 //! # Coverage
 //!
 //! Linear logical volumes, and RAID1 logical volumes through a leg on the PV
-//! opened, one physical volume at a time. Striped, thin, and cache LVs return
-//! [`OpenLvError::Unsupported`]. Snapshot stores, origins with a merge pending,
-//! and LVs whose segments don't describe all of them return
-//! [`OpenLvError::Refused`]. This covers
-//! the canonical layout used by Proxmox VE and most default single-disk LVM
-//! installs. See `PROVENANCE.md` for the full coverage matrix
-//! and the rationale for the narrow scope.
+//! opened, one physical volume at a time. Thin, cache, writecache, striped,
+//! RAID0, RAID4, RAID5, RAID6, RAID10, legacy mirror, `error` and `zero` LVs
+//! return [`OpenLvError::Unsupported`], as does any LV with data on another PV.
+//! Snapshot stores, origins with a merge pending, the hidden origin of a cache
+//! or writecache LV, and LVs whose segments don't describe all of them return
+//! [`OpenLvError::Refused`]. This covers the canonical layout used by Proxmox VE
+//! and most default single-disk LVM installs. See `PROVENANCE.md` for the full
+//! coverage matrix and the rationale for the narrow scope.
 //!
 //! The PV label may sit in any of the first four sectors, and its checksum is
-//! checked. Each metadata area's header and committed text are checked
-//! against their checksums, an area marked ignored is skipped, and the next
-//! area on the PV is tried when one is ignored or damaged.
+//! checked. Each metadata area's header and committed text are checked against
+//! their checksums, an area marked ignored is skipped, and of the valid areas on
+//! the PV the one with the highest `seqno` is read, the first winning a tie. A
+//! damaged or ignored area falls back to the other one.
+//!
+//! [`Lvm2::lvs`] lists the sub-LVs LVM2 hides too, and those that aren't refused
+//! open. [`LV::is_visible`] tells them apart. Volume group and PV flags (exported,
+//! partial, missing) are read past, not acted on.
 
 #![no_std]
 #![forbid(unsafe_code)]

@@ -6,13 +6,54 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-### Changed
+The next release is 0.2.0. Below 1.0 a breaking change is a minor bump, and
+this release has several: Two new variants, enums and structs that become
+`#[non_exhaustive]`, and metadata that used to open now refused. A downstream
+`match` on `Error`, `OpenLvError`, `MetadataValue` or `MetadataElement` needs a
+wildcard arm, and nothing else in the public API is removed or renamed.
+`cargo semver-checks` against 0.1.3 reports exactly two lints, both for the
+`#[non_exhaustive]` change: `enum_marked_non_exhaustive` (four enums) and
+`struct_marked_non_exhaustive` (four structs).
 
+### Breaking
+
+- **`Error`, `OpenLvError`, `metadata::deserialize::MetadataValue` and
+  `MetadataElement` are `#[non_exhaustive]`.** A `match` on them outside the
+  crate needs a `_` arm. Only `Refusal` had the attribute before. Later
+  variants, such as the two below, won't break callers again.
+- **`MetadataRoot`, `PVDesc`, `LVDesc` and `LVSegmentDesc` are
+  `#[non_exhaustive]`.** Their public fields still read the same, but the
+  structs can't be built with a struct expression outside the crate, so a field
+  can be added without another break.
 - **`OpenLvError` has a new variant, `Refused`,** carrying a `Refusal`. Code
   that matches every variant needs another arm.
+- **`Refusal::CachedOrigin` is new, and the LVs it names used to open.** The
+  hidden origin of a `cache` or `writecache` LV is refused now (see Fixed).
+- **`Lvm2::open` refuses two cases it used to accept.** Metadata where two LVs
+  share an id fails with `Error::Parse`, and metadata that parses to no volume
+  group fails with `Error::Parse` where it used to fail with
+  `Error::MultipleVGs`. A caller that treated `MultipleVGs` as "unsupported
+  layout" now sees damaged metadata, which is what it is.
 
 ### Fixed
 
+- **A stale first metadata area won over a newer second one.** A PV with two
+  metadata areas (`pvcreate --pvmetadatacopies 2`) where one missed an update
+  read the first valid area and stopped, so it could return an older volume
+  group with no error: On a real image from LVM2 2.03.31 an LV read as 16 MiB
+  where Linux reads 24 MiB, and an LV was missing. Every valid area's `seqno`
+  is read now, the highest wins, and the first area wins a tie. A PV with one
+  area is unchanged, and an ignored or damaged area is still skipped.
+- **The hidden origin of a writecache or cache LV opened with the wrong
+  bytes.** `lvconvert --type writecache` leaves the original data in a hidden
+  LV. Writes go to the cache device first, so the origin holds bytes the volume
+  has already replaced. An LV that a `cache` or `writecache` segment names as
+  its `origin` is refused as `Refusal::CachedOrigin`.
+- **Metadata with no parsable volume group was reported as `MultipleVGs`.** A
+  number past `i64::MAX` stops the text parser and drops the rest, which can
+  leave nothing. The error is `Error::Parse` ("no volume group parsed") now.
+- **Two LVs with the same id opened,** and `open_lv_by_id` picked one of them.
+  The PV is refused with `Error::Parse`.
 - **A snapshot LV read as its raw copy-on-write store.** A classic snapshot's
   store is a linear LV carrying the snapshot's name, so it opened and returned
   the exception table instead of the snapshot's contents. It's refused as
@@ -45,6 +86,29 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - README and PROVENANCE said snapshot LVs were refused when they weren't, and
   PROVENANCE said the parser was unchanged from upstream. The README now also
   says that the tests need Rust 1.87 while the library needs 1.85.
+
+### Added
+
+- **`LV::is_visible`** is true when LVM2's `VISIBLE` status is set. `Lvm2::lvs`
+  lists the sub-LVs LVM2 hides (`_rimage_N`, `_rmeta_N`, `_mimage_N`, `_tdata`,
+  `_tmeta`, `_corig`, `_cvol`) along with the volumes users made, and a caller
+  can filter on this. What lists and what opens is unchanged.
+- **`Refusal::CachedOrigin`.**
+- **`scripts/real-images`,** which builds PVs with the LVM2 tools on loop
+  devices, in containers for other lvm2 versions, and compares every LV with
+  what Linux reads. It runs by hand before a release.
+
+### Changed
+
+- **The README says what's read, refused and not checked,** and names the lvm2
+  versions the output was compared with (2.03.16 to 2.03.44, ten builds, no
+  mismatch once the two defects above were fixed). It also corrects the
+  metadata-area sentence (the area with the highest `seqno` is read, not the
+  first valid one) and says exported and partial volume groups are read as they
+  stand, as are PV `MISSING` flags and the lock and system-id fields.
+- The crate documentation lists every layout that returns `Unsupported`:
+  thin, cache, writecache, striped, RAID0, RAID4, RAID5, RAID6, RAID10, legacy
+  mirror, `error`, `zero`, and any data on another PV.
 
 ## [0.1.3] - 2026-10-15
 
