@@ -18,7 +18,7 @@ rust-version = "1.85"
 include = [
     "src/**/*.rs",
     "examples/walk_ext4_on_lv.rs",
-    "README.md",
+    "/README.md",
     "PROVENANCE.md",
     "CHANGELOG.md",
     "LICENSE-MIT",
