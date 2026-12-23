@@ -4,13 +4,13 @@
 [![Docs.rs](https://docs.rs/lamlvm/badge.svg)](https://docs.rs/lamlvm)
 [![CI](https://github.com/lamco-admin/lamlvm/actions/workflows/ci.yml/badge.svg)](https://github.com/lamco-admin/lamlvm/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/lamco-admin/lamlvm/blob/main/LICENSE-MIT)
-[![Website](https://img.shields.io/badge/website-lamco.ai-blue.svg)](https://lamco.ai/products/lamboot/)
+[![Website](https://img.shields.io/badge/website-lamco.ai-blue.svg)](https://lamco.ai/open-source/lamboot-filesystems/lamlvm/)
 
 Read-only LVM2 Logical Volume reader for `no_std` environments — primarily UEFI bootloaders that need to mount a filesystem from a logical volume without pulling in a userspace LVM stack.
 
 Vendored + modernized fork of [main--/rust-lvm2](https://github.com/main--/rust-lvm2). See `PROVENANCE.md` for the origin story and the full list of changes from upstream.
 
-- **Website:** [LamBoot](https://lamco.ai/products/lamboot/), the bootloader lamlvm is maintained for
+- **Website:** [lamlvm](https://lamco.ai/open-source/lamboot-filesystems/lamlvm/), and [LamBoot](https://lamco.ai/products/lamboot/), the bootloader it is maintained for
 - **Documentation:** [docs.rs/lamlvm](https://docs.rs/lamlvm) and the [LamBoot docs](https://lamco.ai/products/lamboot/docs/)
 - **Repository:** [github.com/lamco-admin/lamlvm](https://github.com/lamco-admin/lamlvm)
 - **Company:** [Lamco Development LLC](https://lamco.ai/)
@@ -65,7 +65,7 @@ or in `Cargo.toml`:
 
 ```toml
 [dependencies]
-lamlvm = "0.1"
+lamlvm = "0.2"
 ```
 
 ## Usage sketch
@@ -125,20 +125,20 @@ because the `ruzstd` release they unpack the fixtures with requires it.
 
 `scripts/real-images` has the LVM2 tools build PVs on loop devices (on the host and in privileged containers), records what Linux's device-mapper reads from every LV, and compares lamlvm's reading of the same image. Every LV has to match byte for byte or be refused with a typed error. The scenarios are a linear root with extended LVs and tags, six extent and alignment layouts, a PV with no metadata area, striped and spanning LVs, RAID1 to RAID6 and the legacy mirror, a Proxmox and a Fedora thin layout, snapshots and a pending merge, cache and writecache, RAID1 with integrity, 450 LVs, 100-character names, a metadata ring that wraps, a `pvmove` in flight, a missing PV, torn metadata areas, a system id, `error` and `zero` LVs, and an exported VG.
 
-| Source | lvm2 | LVs read exactly | LVs refused | Mismatches |
-|---|---|---|---|---|
-| Debian 13 (host) | 2.03.31 | 578 | 291 | 2 (both fixed in 0.2.0) |
-| Debian unstable | 2.03.31 | 93 | 226 | 0 |
-| Ubuntu devel | 2.03.31 | 92 | 226 | 0 |
-| Debian 12 | 2.03.16 | 93 | 226 | 0 |
-| Rocky 9 | 2.03.33 | 93 | 226 | 0 |
-| Rocky 10 | 2.03.41 | 93 | 226 | 0 |
-| Fedora (latest) | 2.03.43 | 47 | 234 | 0 |
-| Fedora rawhide | 2.03.44 | 93 | 226 | 0 |
-| openSUSE Tumbleweed | 2.03.44 | 93 | 226 | 0 |
-| Arch Linux | 2.03.44 | 93 | 226 | 0 |
+| Source | lvm2 | lamlvm | LVs read exactly | LVs refused | Mismatches |
+|---|---|---|---|---|---|
+| Debian 13 (host) | 2.03.31 | 0.2.0 | 576 | 295 | 0 |
+| Debian unstable | 2.03.31 | 0.1.3 | 93 | 226 | 0 |
+| Ubuntu devel | 2.03.31 | 0.1.3 | 92 | 226 | 0 |
+| Debian 12 | 2.03.16 | 0.1.3 | 93 | 226 | 0 |
+| Rocky 9 | 2.03.33 | 0.1.3 | 93 | 226 | 0 |
+| Rocky 10 | 2.03.41 | 0.1.3 | 93 | 226 | 0 |
+| Fedora (latest) | 2.03.43 | 0.1.3 | 47 | 234 | 0 |
+| Fedora rawhide | 2.03.44 | 0.1.3 | 93 | 226 | 0 |
+| openSUSE Tumbleweed | 2.03.44 | 0.1.3 | 93 | 226 | 0 |
+| Arch Linux | 2.03.44 | 0.1.3 | 93 | 226 | 0 |
 
-That's 1,368 LVs read exactly, 2,333 refused and 2 mismatches. A comparison is one LV in one image, so an LV on a five-PV volume group counts five times, and most refusals are RAID legs on another PV, striped LVs and thin volumes. The counts are from before the 0.2.0 fixes, and the two mismatches were the stale-metadata-area read and the writecache origin. With the fixes, every image from the host run reads or is refused with no mismatch. Ten lvm2 builds from 2.03.16 to 2.03.44 wrote the same on-disk layout for everything the tools could create, which is evidence the format is stable. The check runs by hand before a release, not in CI. Installer-made layouts and 4 KiB-sector disks weren't examined.
+The host row is the 0.2.0 reader over images built again for this release: 576 LVs read exactly, 295 refused and no mismatch. The 0.1.3 reader had two mismatches on the host, the stale-metadata-area read and the writecache origin, and both are fixed in 0.2.0. The nine container rows are the 0.1.3 reader over images from before those fixes, and the images weren't kept, so 0.2.0 hasn't read them again. A comparison is one LV in one image, so an LV on a five-PV volume group counts five times, and most refusals are RAID legs on another PV, striped LVs and thin volumes. Ten lvm2 builds from 2.03.16 to 2.03.44 wrote the same on-disk layout for everything the tools could create, which is evidence the format is stable. The check runs by hand before a release, not in CI. Installer-made layouts and 4 KiB-sector disks weren't examined.
 
 ## Contributing
 

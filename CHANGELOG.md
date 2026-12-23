@@ -6,9 +6,11 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-The next release is 0.2.0. Below 1.0 a breaking change is a minor bump, and
-this release has several: Two new variants, enums and structs that become
-`#[non_exhaustive]`, and metadata that used to open now refused. A downstream
+## [0.2.0] - 2026-12-23
+
+Below 1.0 a breaking change is a minor bump, and this release has several: Two
+new variants, enums and structs that become `#[non_exhaustive]`, and metadata
+that used to open now refused. A downstream
 `match` on `Error`, `OpenLvError`, `MetadataValue` or `MetadataElement` needs a
 wildcard arm, and nothing else in the public API is removed or renamed.
 `cargo semver-checks` against 0.1.3 reports exactly two lints, both for the
@@ -109,6 +111,11 @@ wildcard arm, and nothing else in the public API is removed or renamed.
 - The crate documentation lists every layout that returns `Unsupported`:
   thin, cache, writecache, striped, RAID0, RAID4, RAID5, RAID6, RAID10, legacy
   mirror, `error`, `zero`, and any data on another PV.
+- The crate's `homepage` is the lamlvm page on lamco.ai, not the LamBoot
+  product page.
+- `examples/audit_lvm.rs`, the tool `scripts/real-images` uses, stays in the
+  repository and no longer ships in the published package. The ext4 example
+  still does.
 
 ## [0.1.3] - 2026-10-15
 
@@ -215,4 +222,9 @@ changes from upstream.
 - Read-only. Linear LVs on a single PV. Striped, mirrored, thin, snapshot, and
   cache LVs, and multi-PV VGs, error with a diagnostic rather than misreading.
 
+[Unreleased]: https://github.com/lamco-admin/lamlvm/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/lamco-admin/lamlvm/compare/v0.1.3...v0.2.0
+[0.1.3]: https://github.com/lamco-admin/lamlvm/compare/v0.1.2...v0.1.3
+[0.1.2]: https://github.com/lamco-admin/lamlvm/compare/v0.1.1...v0.1.2
+[0.1.1]: https://github.com/lamco-admin/lamlvm/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/lamco-admin/lamlvm/releases/tag/v0.1.0
