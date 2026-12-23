@@ -35,6 +35,14 @@ impl<'a> LV<'a> {
             .unwrap_or(0)
     }
 
+    /// Whether LVM2 lists the LV for users. Its sub-LVs (RAID legs, thin-pool
+    /// data and metadata, cache origins) are hidden but still listed by
+    /// [`Lvm2::lvs`] and still open, so a caller that wants only the volumes a
+    /// user made filters on this.
+    pub fn is_visible(&self) -> bool {
+        self.desc.status.iter().any(|s| s == "VISIBLE")
+    }
+
     pub fn raw_metadata(&self) -> &'a LVDesc {
         self.desc
     }
