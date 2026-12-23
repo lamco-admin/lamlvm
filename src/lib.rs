@@ -35,7 +35,7 @@
 
 extern crate alloc;
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
@@ -507,6 +507,18 @@ impl Lvm2 {
                 .is_some_and(|bytes| bytes > 0),
             ParseSnafu {
                 reason: "extent size is zero or too large"
+            }
+        );
+
+        // open_lv_by_id would pick one of two LVs with the same id.
+        let mut ids = BTreeSet::new();
+        ensure!(
+            vg_config
+                .logical_volumes
+                .values()
+                .all(|lv| ids.insert(lv.id.as_str())),
+            ParseSnafu {
+                reason: "two logical volumes share an id"
             }
         );
 
