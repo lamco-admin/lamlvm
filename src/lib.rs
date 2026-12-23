@@ -78,6 +78,7 @@ pub mod __fuzzing {
 /// the `ErrorKind` value; the original I/O error is converted via
 /// `embedded_io::Error::kind()`.
 #[derive(Debug, Snafu)]
+#[non_exhaustive]
 pub enum Error {
     /// I/O failure from the underlying reader.
     #[snafu(display("I/O error: {kind:?}"))]

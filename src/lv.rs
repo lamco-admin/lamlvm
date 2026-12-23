@@ -262,6 +262,7 @@ pub(crate) fn incomplete(desc: &LVDesc) -> Option<Refusal> {
 /// Implements `embedded_io::Error` so the LamBoot adapter can flatten
 /// everything to a kind via `.kind()` cleanly.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum OpenLvError<E> {
     /// Underlying PV-reader error.
     Pv(E),

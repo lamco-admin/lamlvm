@@ -30,6 +30,7 @@ fn open_level(input: &str, bracket: char, depth: usize) -> IResult<&str, char> {
 
 // a little metadata parser
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum MetadataValue {
     String(String),
     Number(i64),
@@ -78,6 +79,7 @@ impl<'a> MetadataElements<'a> {
 }
 
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum MetadataElement<'a> {
     Group {
         name: &'a str,

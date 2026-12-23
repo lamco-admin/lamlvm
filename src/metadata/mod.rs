@@ -11,7 +11,15 @@ use crate::force_de_typed_map::{ForceDeTypedMap, kept_entries};
 
 pub mod deserialize;
 
+/// Marked `#[non_exhaustive]`, so a field can be added without a breaking
+/// change. It can be read but not built with a struct expression outside this
+/// crate.
+///
+/// ```compile_fail,E0639
+/// let _ = lamlvm::metadata::MetadataRoot { id: String::new(), extent_size: 0, physical_volumes: Default::default(), logical_volumes: Default::default(), };
+/// ```
 #[derive(Deserialize, Clone, Debug)]
+#[non_exhaustive]
 pub struct MetadataRoot {
     pub id: String,
     pub extent_size: u64,
@@ -20,14 +28,30 @@ pub struct MetadataRoot {
     #[serde(default)]
     pub logical_volumes: BTreeMap<String, LVDesc>,
 }
+/// Marked `#[non_exhaustive]`, so a field can be added without a breaking
+/// change. It can be read but not built with a struct expression outside this
+/// crate.
+///
+/// ```compile_fail,E0639
+/// let _ = lamlvm::metadata::PVDesc { id: String::new(), device: String::new(), pe_start: 0, pe_count: 0, };
+/// ```
 #[derive(Deserialize, Clone, Debug)]
+#[non_exhaustive]
 pub struct PVDesc {
     pub id: String,
     pub device: String,
     pub pe_start: u64,
     pub pe_count: u64,
 }
+/// Marked `#[non_exhaustive]`, so a field can be added without a breaking
+/// change. It can be read but not built with a struct expression outside this
+/// crate.
+///
+/// ```compile_fail,E0639
+/// let _ = lamlvm::metadata::LVDesc { id: String::new(), };
+/// ```
 #[derive(Deserialize, Clone, Debug)]
+#[non_exhaustive]
 pub struct LVDesc {
     pub id: String,
     pub status: Vec<String>,
@@ -47,7 +71,15 @@ pub struct LVDesc {
     #[serde(flatten, deserialize_with = "kept_entries")]
     pub segments: ForceDeTypedMap<String, LVSegmentDesc>,
 }
+/// Marked `#[non_exhaustive]`, so a field can be added without a breaking
+/// change. It can be read but not built with a struct expression outside this
+/// crate.
+///
+/// ```compile_fail,E0639
+/// let _ = lamlvm::metadata::LVSegmentDesc { start_extent: 0, };
+/// ```
 #[derive(Deserialize, Clone, Debug)]
+#[non_exhaustive]
 pub struct LVSegmentDesc {
     pub start_extent: u64,
     pub extent_count: u64,
