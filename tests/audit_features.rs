@@ -4,7 +4,6 @@
 
 #![expect(
     clippy::expect_used,
-    clippy::unwrap_used,
     reason = "an image that should parse and doesn't is a test failure"
 )]
 
